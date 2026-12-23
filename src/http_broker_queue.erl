@@ -93,14 +93,14 @@ purge()->
   DB = persistent_term:get(?DB_REF),
   Endpoints = ?ENV(endpoints, #{}),
   purge( DB, zaya_rocksdb:next(DB, ?QUEUE('_', '_')), Endpoints ).
-purge( DB, {?QUEUE(Endpoint, _Ref) = Queue, _Request}, Endpoints )->
+purge( DB, {?QUEUE(Endpoint, Ref) = Queue, _Request}, Endpoints )->
   case Endpoints of
     #{ Endpoint := #{ targets := Targets } } ->
-      case check_targets( DB, Queue, zaya_rocksdb:next( DB, ?TARGET(Endpoint, '_', '_') ), Targets, _Count = 0 ) of
-        TargetsCount when TargetsCount > 0->
+      case is_empty_queue(DB, Endpoint, Ref, maps:keys(Targets)) of
+        false->
           % there are still not sent targets in the queue for the request
           keep_the_request;
-        0 ->
+        true ->
           % The request is delivered, it can be purged
           zaya_rocksdb:delete( DB, [Queue] )
       end;
@@ -129,26 +129,15 @@ purge_until( DB, {?QUEUE(Endpoint, {TS, _Ref}) = Queue, _Request}, Timestamp )->
 purge_until( _DB, _Other, _Timestamp )->
   ok.
 
-
-check_targets( DB, ?QUEUE(Endpoint, Ref)=Queue, {?TARGET(Endpoint, Service, Ref) = Target, _Attempts}, Targets, Count )->
-
-  Count1 =
-    case Targets of
-      #{ Service := _} ->
-        Count + 1;
-      _->
-        % The target is not in the config any more
-        zaya_rocksdb:delete(DB, [Target]),
-        Count
-    end,
-
-  check_targets( DB, Queue, zaya_rocksdb:next( DB, Target ), Targets, Count1 );
-
-check_targets( DB, ?QUEUE(Endpoint, _Ref)=Queue, {?TARGET(Endpoint, _Service, _AnotherQueueRef) = Target, _Attempts}, Targets, Count )->
-  check_targets( DB, Queue, zaya_rocksdb:next( DB, Target ), Targets, Count );
-
-check_targets( _DB, _Queue, _Other, _Targets, Count )->
-  Count.
+is_empty_queue(DB, Endpoint, Ref, [Target|Rest])->
+  case zaya_rocksdb:read(DB, [?TARGET(Endpoint, Target, Ref)]) of
+    []->
+      is_empty_queue(DB, Endpoint, Ref, Rest);
+    _->
+      false
+  end;
+is_empty_queue(_DB, _Endpoint, _Ref, [])->
+  true.
 
 purge_queue(DB, ?QUEUE(Endpoint, Ref)=Queue, {?TARGET(Endpoint, _Service, Ref) = Target, _Attempts})->
   zaya_rocksdb:delete(DB, [Target]),
